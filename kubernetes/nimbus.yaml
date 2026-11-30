@@ -27,6 +27,18 @@ spec:
           ports:
             - containerPort: 8080
           env:
+            - name: NIMBUS_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: NIMBUS_SERVICE_ACCOUNT
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.serviceAccountName
+            # To enable private workload image pulls, create this Docker config
+            # Secret in the Nimbus namespace and uncomment these entries.
+            # - name: NIMBUS_REGISTRY_PULL_SECRET
+            #   value: registry-credentials
             - name: NIMBUS_IMAGE_REFRESH_INTERVAL
               value: "5s" # Only services with imageAutoRefresh: true are polled.
             - name: DOCKER_CONFIG

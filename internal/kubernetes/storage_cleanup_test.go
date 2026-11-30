@@ -92,11 +92,21 @@ func cleanupObjects(policy corev1.PersistentVolumeReclaimPolicy) []runtime.Objec
 	}
 }
 
+func deleteBranchStorageForTest(t *testing.T, namespace string, names []string, preview bool, timeout time.Duration) error {
+	t.Helper()
+	ctx := context.Background()
+	owner, err := GetNamespace(ctx, namespace)
+	if err != nil && !apierrors.IsNotFound(err) {
+		t.Fatal(err)
+	}
+	return DeleteBranchStorage(ctx, namespace, owner, names, preview, timeout)
+}
+
 func TestPreviewCleanupWaitsForProvisionerAndCanRetry(t *testing.T) {
 	c := storageClient(t, cleanupObjects(corev1.PersistentVolumeReclaimDelete)...)
 	// A fake client has no provisioner. Deleting claims must not count as complete
 	// while the PV remains, nor may Nimbus force-delete it to bypass reclamation.
-	err := DeleteBranchStorage(context.Background(), "preview", []string{"ledger"}, true, 20*time.Millisecond)
+	err := deleteBranchStorageForTest(t, "preview", []string{"ledger"}, true, 20*time.Millisecond)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expected incomplete reclamation timeout, got %v", err)
 	}
@@ -109,14 +119,14 @@ func TestPreviewCleanupWaitsForProvisionerAndCanRetry(t *testing.T) {
 		t.Fatal("claim was not deleted")
 	}
 	// Retry still discovers the orphaned PV by claimRef despite the missing PVC.
-	err = DeleteBranchStorage(context.Background(), "preview", []string{"ledger"}, true, 20*time.Millisecond)
+	err = deleteBranchStorageForTest(t, "preview", []string{"ledger"}, true, 20*time.Millisecond)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("lost orphan PV on retry: %v", err)
 	}
 	if err := c.CoreV1().PersistentVolumes().Delete(context.Background(), "preview-pv", metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := DeleteBranchStorage(context.Background(), "preview", []string{"ledger"}, true, time.Second); err != nil {
+	if err := deleteBranchStorageForTest(t, "preview", []string{"ledger"}, true, time.Second); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.CoreV1().PersistentVolumes().Get(context.Background(), "production-pv", metav1.GetOptions{}); err != nil {
@@ -126,7 +136,7 @@ func TestPreviewCleanupWaitsForProvisionerAndCanRetry(t *testing.T) {
 
 func TestRetainedPreviewFailsBeforeDeletingClaims(t *testing.T) {
 	c := storageClient(t, cleanupObjects(corev1.PersistentVolumeReclaimRetain)...)
-	err := DeleteBranchStorage(context.Background(), "preview", []string{"ledger"}, true, time.Second)
+	err := deleteBranchStorageForTest(t, "preview", []string{"ledger"}, true, time.Second)
 	if err == nil || !strings.Contains(err.Error(), "explicitly migrate") {
 		t.Fatalf("got %v", err)
 	}
@@ -139,7 +149,7 @@ func TestRetainedPreviewFailsBeforeDeletingClaims(t *testing.T) {
 
 func TestProductionCleanupPreservesRetainedPV(t *testing.T) {
 	c := storageClient(t, cleanupObjects(corev1.PersistentVolumeReclaimRetain)...)
-	if err := DeleteBranchStorage(context.Background(), "preview", []string{"ledger"}, false, time.Second); err != nil {
+	if err := deleteBranchStorageForTest(t, "preview", []string{"ledger"}, false, time.Second); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.CoreV1().PersistentVolumes().Get(context.Background(), "preview-pv", metav1.GetOptions{}); err != nil {
@@ -154,7 +164,7 @@ func TestCleanupErrorsAndNamespaceFinalizers(t *testing.T) {
 			c.PrependReactor("delete", resource, func(a ktesting.Action) (bool, runtime.Object, error) {
 				return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: resource}, "blocked", errors.New("denied"))
 			})
-			if err := DeleteBranchStorage(context.Background(), "preview", []string{"ledger"}, false, time.Second); !apierrors.IsForbidden(err) {
+			if err := deleteBranchStorageForTest(t, "preview", []string{"ledger"}, false, time.Second); !apierrors.IsForbidden(err) {
 				t.Fatalf("deletion error was lost: %v", err)
 			}
 		})
@@ -162,7 +172,7 @@ func TestCleanupErrorsAndNamespaceFinalizers(t *testing.T) {
 	t.Run("namespace still terminating", func(t *testing.T) {
 		c := storageClient(t, cleanupObjects(corev1.PersistentVolumeReclaimRetain)...)
 		c.PrependReactor("delete", "namespaces", func(a ktesting.Action) (bool, runtime.Object, error) { return true, nil, nil })
-		if err := DeleteBranchStorage(context.Background(), "preview", nil, false, 20*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
+		if err := deleteBranchStorageForTest(t, "preview", nil, false, 20*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("returned before namespace deleted: %v", err)
 		}
 	})
@@ -176,7 +186,7 @@ func TestCleanupErrorsAndNamespaceFinalizers(t *testing.T) {
 			}
 			return false, nil, nil
 		})
-		if err := DeleteBranchStorage(context.Background(), "preview", nil, false, time.Second); err != nil {
+		if err := deleteBranchStorageForTest(t, "preview", nil, false, time.Second); err != nil {
 			t.Fatal(err)
 		}
 		if calls != 2 {
@@ -187,7 +197,7 @@ func TestCleanupErrorsAndNamespaceFinalizers(t *testing.T) {
 		objects := cleanupObjects(corev1.PersistentVolumeReclaimDelete)
 		objects[1].(*corev1.PersistentVolumeClaim).UID = types.UID("replacement")
 		c := storageClient(t, objects...)
-		if err := DeleteBranchStorage(context.Background(), "preview", nil, true, time.Second); err == nil {
+		if err := deleteBranchStorageForTest(t, "preview", nil, true, time.Second); err == nil {
 			t.Fatal("ignored claim UID mismatch")
 		}
 		for _, a := range c.Actions() {

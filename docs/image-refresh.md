@@ -69,10 +69,23 @@ private image produce a lookup error. Secret volume rotations are read on later
 lookups without a Nimbus restart; failed lookups may be in backoff for up to five
 minutes (or the configured polling interval, if longer).
 
-The workload nodes must also be able to pull the image, just as before. This
-Secret mount does not automatically configure image pulling in application
-namespaces. Existing node registry credentials or service-account pull secrets
-can continue to provide that access.
+To let Nimbus configure private image pulls for application pods and route
+helpers, create a separate pull-only Docker config Secret in the Nimbus server
+namespace:
+
+```sh
+kubectl -n nimbus create secret generic registry-credentials \
+  --type=kubernetes.io/dockerconfigjson \
+  --from-file=.dockerconfigjson=/path/to/workload-pull-config.json
+```
+
+Set `NIMBUS_REGISTRY_PULL_SECRET=registry-credentials` on the Nimbus Deployment.
+On deploy, Nimbus copies this Secret to its owned workload namespace and sets
+`imagePullSecrets` on the pod templates. Use a pull-only account for registries
+and repositories shared by Nimbus projects. If you pick another Secret name,
+match it in the `nimbus-registry-pull` Role. Existing external namespaces need
+the configured Secret name available locally. With the setting unset, existing
+node credentials and default ServiceAccount image-pull configuration apply.
 
 ## Status and failures
 
