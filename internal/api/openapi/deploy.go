@@ -209,15 +209,31 @@ func parseDeployForm(
 	}
 	deployRequest.ExistingServices = servicesList
 
+	ns, err := kubernetes.EnsureWorkloadNamespace(ctx, project, deployRequest.BranchName, env.Config)
+	if err != nil {
+		slog.ErrorContext(ctx, "failed to provision namespace", "project", project.Name, "branch", deployRequest.BranchName, "error", err)
+		return nil, nil, PostDeploy500JSONResponse(internalError(rid))
+	}
+	deployRequest.Namespace = ns.Name
+
 	// Apply project secrets
 	slog.DebugContext(ctx, "applying project secrets",
 		"project", project.Name)
-	secrets, err := kubernetes.GetSecretValues(ctx, project.Name)
-	if err != nil {
-		slog.ErrorContext(ctx, "failed to get secret values",
-			"project", project.Name,
-			"error", err)
-		return nil, nil, PostDeploy500JSONResponse(internalError(rid))
+	var secrets map[string]string
+	mainNamespace := ns
+	if !utils.IsMainBranch(deployRequest.BranchName) {
+		mainNamespace, err = kubernetes.GetWorkloadNamespace(ctx, project, utils.DefaultBranch)
+		if err != nil {
+			slog.ErrorContext(ctx, "failed to validate project secrets namespace", "error", err)
+			return nil, nil, PostDeploy500JSONResponse(internalError(rid))
+		}
+	}
+	if mainNamespace != nil {
+		secrets, err = kubernetes.GetSecretValues(ctx, mainNamespace.Name)
+		if err != nil {
+			slog.ErrorContext(ctx, "failed to get secret values", "error", err)
+			return nil, nil, PostDeploy500JSONResponse(internalError(rid))
+		}
 	}
 	for i, service := range config.Services {
 		for j, variable := range service.Env {
@@ -232,38 +248,10 @@ func parseDeployForm(
 		}
 	}
 
-	// Validate namespace
-	deployRequest.Namespace = utils.GetSanitizedNamespace(
-		project.Name, deployRequest.BranchName)
-	slog.DebugContext(ctx, "validating namespace", "namespace", deployRequest.Namespace)
-	created, err := kubernetes.ValidateNamespace(ctx, deployRequest.Namespace)
-	if err != nil {
-		slog.ErrorContext(ctx, "failed to validate namespace",
-			"namespace", deployRequest.Namespace,
-			"error", err)
-		return nil, nil, PostDeploy500JSONResponse(internalError(rid))
-	}
-	if created && !utils.IsMainBranch(deployRequest.BranchName) {
-		mainNS := utils.GetSanitizedNamespace(config.AppName, utils.DefaultBranch)
-		vals, err := kubernetes.GetSecretValues(ctx, mainNS)
-		if err != nil {
-			slog.ErrorContext(ctx, "failed to get secret values",
-				"namespace", mainNS,
-				"source", "main",
-				"error", err)
+	if !utils.IsMainBranch(deployRequest.BranchName) {
+		if err := kubernetes.SeedProjectSecret(ctx, ns.Name, project.Name+"-env", secrets); err != nil {
+			slog.ErrorContext(ctx, "failed to seed preview secrets", "namespace", ns.Name, "error", err)
 			return nil, nil, PostDeploy500JSONResponse(internalError(rid))
-		}
-		if len(vals) > 0 {
-			err = kubernetes.UpdateSecret(
-				ctx, deployRequest.Namespace, fmt.Sprintf("%s-env", config.AppName),
-				vals)
-			if err != nil {
-				slog.ErrorContext(ctx, "failed to update secrets",
-					"namespace", deployRequest.Namespace,
-					"app", config.AppName,
-					"error", err)
-				return nil, nil, PostDeploy500JSONResponse(internalError(rid))
-			}
 		}
 	}
 

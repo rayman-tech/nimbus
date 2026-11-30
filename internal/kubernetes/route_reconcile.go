@@ -456,12 +456,25 @@ func deleteLegacyIngress(ctx context.Context, namespace, service string) error {
 	}
 	return e
 }
-func DeletePublicRoute(ctx context.Context, namespace, service string, cfg *config.Config) error {
+
+// DeleteSharedRoutes can finish a cleanup retry after the workload namespace
+// and its RoleBinding have already been removed.
+func DeleteSharedRoutes(ctx context.Context, namespace, service string, cfg *config.Config) error {
 	c := routingDefaults(cfg)
 	p := &RoutePlan{Namespace: namespace, ServiceName: service, GatewayName: c.GatewayName, GatewayNamespace: c.GatewayNamespace, HTTPListener: c.GatewayHTTPListener, ListenerName: routeName("nimbus", namespace, service)}
 	// Remove only this service's listener; other applications on the Gateway remain intact.
 	if e := reconcileListener(ctx, p, true); e != nil {
 		return e
+	}
+	if e := deleteOwned(ctx, clientPolicies, c.GatewayNamespace, p.ListenerName, namespace, service); e != nil {
+		return e
+	}
+	return deleteOwned(ctx, referenceGrants, authentikNamespace, authentikGrantName(namespace, service), namespace, service)
+}
+
+func DeletePublicRoute(ctx context.Context, namespace, service string, cfg *config.Config) error {
+	if err := DeleteSharedRoutes(ctx, namespace, service, cfg); err != nil {
+		return err
 	}
 	for _, r := range []struct {
 		g        schema.GroupVersionResource
@@ -469,8 +482,7 @@ func DeletePublicRoute(ctx context.Context, namespace, service string, cfg *conf
 	}{
 		{httpRoutes, namespace, routeName(service, "authentik")}, {httpRoutes, namespace, routeName(service, "route")}, {grpcRoutes, namespace, routeName(service, "route")}, {httpRoutes, namespace, routeName(service, "https-redirect")},
 		{securityPolicies, namespace, routeName(service, "route")}, {backendPolicies, namespace, routeName(service, "route")}, {extensionPolicies, namespace, routeName(service, "route")},
-		{clientPolicies, c.GatewayNamespace, p.ListenerName}, {referenceGrants, namespace, routeName(service, "edge-tls")},
-		{referenceGrants, authentikNamespace, authentikGrantName(namespace, service)},
+		{referenceGrants, namespace, routeName(service, "edge-tls")},
 		{deployments, namespace, routeName(service, "route-helper")}, {services, namespace, routeName(service, "route-helper")}, {configMaps, namespace, routeName(service, "route-helper")},
 	} {
 		if e := deleteOwned(ctx, r.g, r.ns, r.name, namespace, service); e != nil {

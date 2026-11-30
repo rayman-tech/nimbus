@@ -5,7 +5,7 @@ An open-source cloud-native deployment tool.
 ## Prerequisites
 
 Before setting up Nimbus, ensure you have the following installed:
-- [Kubernetes](https://kubernetes.io/docs/setup/) (either a remote cluster or local installation)
+- [Kubernetes](https://kubernetes.io/docs/setup/) 1.30 or later for the production admission policies
 - [Docker](https://docs.docker.com/get-docker/)
 - [kubectl](https://kubernetes.io/docs/tasks/tools/)
 - [Make](https://www.gnu.org/software/make/)
@@ -21,16 +21,48 @@ To deploy Nimbus on an existing Kubernetes cluster:
    ```sh
    kubectl create namespace nimbus
    ```
-2. Apply the Kubernetes configurations:
+2. Install and configure Envoy Gateway as described below. If you use a custom
+   Gateway name, Gateway namespace, or Nimbus service account, match those
+   values in `kubernetes/permissions.yaml` and the Nimbus Deployment.
+3. Apply the Kubernetes configurations:
    ```sh
    kubectl apply -f kubernetes/
    ```
 
 ### Production Considerations
 
-In a production environment, the Nimbus server will have elevated admin permissions over your entire Kubernetes cluster. These permissions are specified in the `permissions.yaml` file through the ServiceAccount configuration. Ensure you review and understand the security implications before deployment.
+Install the RBAC and admission policies in
+[`kubernetes/permissions.yaml`](kubernetes/permissions.yaml) together. Nimbus
+creates project and preview namespaces at deployment time, binds its workload
+role inside each namespace, and deletes its own namespaces during cleanup.
+The admission policies constrain which namespaces and bindings the service
+account can change. On an upgrade from the previous example manifest, remove
+the old `admin-binding` ClusterRoleBinding after applying the new permissions.
+If you use Authentik, apply the [optional Authentik
+permissions](kubernetes/examples/authentik-permissions.yaml) to an existing
+Authentik installation.
 
 Additionally, to run Nimbus in production, you must set the environment variable `ENVIRONMENT=production`. If this variable is not specified, it defaults to `development`.
+
+### Upgrading existing application namespaces
+
+Main namespaces marked `nimbus.prayujt.com/managed=true` can continue to use
+their existing externally provisioned bindings and registry credentials.
+Nimbus checks project and branch ownership before deleting a namespace.
+
+To transfer an existing namespace to Nimbus, first verify the exact project
+ID and branch and remove it from any external reconciler's inventory without
+pruning it. Mark it with the labels and annotation below. Use `main` for the
+shared `main`/`master` namespace. If a pre-existing pull secret uses the
+configured pull-secret name, verify its contents and mark it with
+`app.kubernetes.io/managed-by=nimbus` after transferring ownership so Nimbus
+can rotate it on redeploy.
+
+```sh
+kubectl label namespace "$namespace" nimbus.prayujt.com/managed=true \
+  nimbus.dev/project-id="$project_id" pod-security.kubernetes.io/enforce=baseline
+kubectl annotate namespace "$namespace" nimbus.dev/branch="$branch"
+```
 
 ### Persistent Storage Requirement
 
@@ -250,7 +282,9 @@ Before deploying this Nimbus version:
 - Configure `ENVOY_GATEWAY_NAME` (default `edge`),
   `ENVOY_GATEWAY_NAMESPACE` (default `envoy-gateway-system`), and
   `ENVOY_HTTP_LISTENER` (default `http`). The Gateway needs a port-80 HTTP
-  listener admitting routes from Nimbus application namespaces. Its public
+  listener admitting routes from Nimbus application namespaces. A namespace
+  selector can match the `nimbus.prayujt.com/managed: "true"` label Nimbus sets
+  at creation. The Gateway's public
   Service/router entrypoint must already exist; Nimbus does not replace it.
 - Enable Gateway API in cert-manager and configure `letsencrypt-prod` (or the
   service's selected ClusterIssuer) for Gateway HTTP-01 on that listener.
@@ -260,9 +294,9 @@ Before deploying this Nimbus version:
   the application's node architectures. For example,
   `registry.example.com/nimbus@sha256:<actual-manifest-digest>`.
   This is not the separate kubeconfigs authentication helper image.
-- Nimbus needs access to its application resources and the configured shared
-  Gateway/ClientTrafficPolicies. The existing installation example grants
-  cluster-admin; this migration does not broaden that binding.
+- The Nimbus [permissions manifest](kubernetes/permissions.yaml) grants access
+  to the configured shared Gateway and its ClientTrafficPolicies. Workload
+  access is granted by a RoleBinding in each Nimbus-owned namespace.
 
 `features: [grpc]` creates a GRPCRoute and marks the backend Service port
 `kubernetes.io/h2c`. Ordinary HTTP routes retain the former 1 MiB request limit

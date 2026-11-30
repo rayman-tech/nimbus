@@ -42,7 +42,7 @@ func (d *cleanupDB) GetUnusedVolumeIdentifiers(ctx context.Context, p database.G
 	return nil, errors.New("stop after checking exclusions")
 }
 func TestCleanupQueriesAllVolumeRecords(t *testing.T) {
-	if err := deleteBranchResources(context.Background(), "preview", uuid.New(), "feature", &cleanupDB{}); err == nil {
+	if err := deleteBranchResources(context.Background(), database.Project{ID: uuid.New(), Name: "preview"}, "feature", &cleanupDB{}); err == nil {
 		t.Fatal("expected injected lookup error")
 	}
 }

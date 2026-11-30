@@ -140,7 +140,7 @@ func GenerateRoutePlan(namespace string, s *models.Service, existingHost *string
 		if c.RouteHelperImage == "" || !strings.Contains(c.RouteHelperImage, "@sha256:") {
 			return nil, fmt.Errorf("NIMBUS_ROUTE_HELPER_IMAGE must pin a Nimbus image digest supporting route-helper for auth/spa services")
 		}
-		p.addHelper(s, o, c.RouteHelperImage)
+		p.addHelper(s, o, c.RouteHelperImage, c.RegistryPullSecret)
 		if o.SPA {
 			backendName = routeName(s.Name, "route-helper")
 			backendPort = 9001
@@ -239,7 +239,7 @@ func GenerateRoutePlan(namespace string, s *models.Service, existingHost *string
 	return p, nil
 }
 
-func (p *RoutePlan) addHelper(s *models.Service, o routeOptions, image string) {
+func (p *RoutePlan) addHelper(s *models.Service, o routeOptions, image, pullSecret string) {
 	name := routeName(s.Name, "route-helper")
 	cfg := object{"auth": object{}, "spa": object{}, "connect_timeout": o.Connect, "response_header_timeout": o.Idle}
 	if o.AuthURL != "" {
@@ -280,6 +280,9 @@ func (p *RoutePlan) addHelper(s *models.Service, o routeOptions, image string) {
 		},
 		"containers": []interface{}{container},
 		"volumes":    []interface{}{object{"name": "config", "configMap": object{"name": name}}},
+	}
+	if pullSecret != "" {
+		pod["imagePullSecrets"] = []interface{}{object{"name": pullSecret}}
 	}
 	p.add(deployments, "Deployment", p.Namespace, name, object{
 		"replicas": int64(2), "selector": object{"matchLabels": labels},

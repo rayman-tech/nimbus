@@ -75,20 +75,20 @@ func (Server) GetServices(
 
 	items := make([]ServiceListItem, 0, len(services))
 	for _, svc := range services {
-		namespace := utils.GetSanitizedNamespace(svc.ProjectName, svc.ProjectBranch)
-		pods, err := kubernetes.GetPods(ctx, namespace, svc.ServiceName)
-		var status ServiceListItemStatus
-		if err == nil && len(pods) > 0 {
-			status = ServiceListItemStatus(pods[0].Status.Phase)
-		} else {
-			status = ServiceListItemStatusUnknown
-		}
+		status := ServiceListItemStatusUnknown
 		item := ServiceListItem{
-			ImageRefresh: getImageRefreshStatus(ctx, namespace, svc.ServiceName),
-			Project:      &svc.ProjectName,
-			Branch:       &svc.ProjectBranch,
-			Name:         &svc.ServiceName,
-			Status:       &status,
+			Project: &svc.ProjectName,
+			Branch:  &svc.ProjectBranch,
+			Name:    &svc.ServiceName,
+			Status:  &status,
+		}
+		project := database.Project{ID: svc.ProjectID, Name: svc.ProjectName}
+		if ns, err := kubernetes.GetWorkloadNamespace(ctx, project, svc.ProjectBranch); err == nil && ns != nil {
+			pods, err := kubernetes.GetPods(ctx, ns.Name, svc.ServiceName)
+			if err == nil && len(pods) > 0 {
+				status = ServiceListItemStatus(pods[0].Status.Phase)
+			}
+			item.ImageRefresh = getImageRefreshStatus(ctx, ns.Name, svc.ServiceName)
 		}
 		if svc.CommitHash.Valid {
 			item.CommitHash = nullable.NewNullableWithValue(svc.CommitHash.String)
@@ -188,7 +188,18 @@ func (Server) GetServicesName(
 	}
 
 	// Get pods
-	namespace := utils.GetSanitizedNamespace(project.Name, branch)
+	ns, err := kubernetes.GetWorkloadNamespace(ctx, project, branch)
+	if err != nil {
+		slog.ErrorContext(ctx, "failed to validate workload namespace", "error", err)
+		return GetServicesName500JSONResponse(internalError(rid)), nil
+	}
+	if ns == nil {
+		return GetServicesName404JSONResponse{
+			Status: apierror.ServiceNotFound.Status(), Code: apierror.ServiceNotFound.String(),
+			Message: "service namespace not found", ErrorId: rid,
+		}, nil
+	}
+	namespace := ns.Name
 	pods, err := kubernetes.GetPods(ctx, namespace, request.Name)
 	if err != nil {
 		slog.ErrorContext(ctx, "failed to get pods",
@@ -308,7 +319,18 @@ func (Server) GetServicesNameLogs(
 	}
 
 	// Stream logs
-	namespace := utils.GetSanitizedNamespace(project.Name, branch)
+	ns, err := kubernetes.GetWorkloadNamespace(ctx, project, branch)
+	if err != nil {
+		slog.ErrorContext(ctx, "failed to validate workload namespace", "error", err)
+		return GetServicesNameLogs500JSONResponse(internalError(rid)), nil
+	}
+	if ns == nil {
+		return GetServicesNameLogs404JSONResponse{
+			Status: apierror.ServiceNotFound.Status(), Code: apierror.ServiceNotFound.String(),
+			Message: "service namespace not found", ErrorId: rid,
+		}, nil
+	}
+	namespace := ns.Name
 	stream, err := kubernetes.StreamServiceLogs(ctx, namespace, request.Name)
 	if err != nil {
 		slog.ErrorContext(ctx, "failed to stream logs",

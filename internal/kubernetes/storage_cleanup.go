@@ -16,7 +16,7 @@ import (
 // reclamation. Only the provisioner deletes PVs and their storage. Production
 // retains its configured reclaim policy; preview PVs must already use Delete.
 // Claim references also find PVs left behind by an interrupted cleanup attempt.
-func DeleteBranchStorage(ctx context.Context, namespace string, names []string, preview bool, timeout time.Duration) error {
+func DeleteBranchStorage(ctx context.Context, namespace string, owner *corev1.Namespace, names []string, preview bool, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	claims := getClient().CoreV1().PersistentVolumeClaims(namespace)
@@ -54,16 +54,26 @@ func DeleteBranchStorage(ctx context.Context, namespace string, names []string, 
 			}
 		}
 	}
-	for name := range wanted {
-		options := metav1.DeleteOptions{}
-		if pvc, ok := existing[name]; ok {
-			options.Preconditions = &metav1.Preconditions{UID: &pvc.UID, ResourceVersion: &pvc.ResourceVersion}
+	if owner != nil && owner.DeletionTimestamp == nil {
+		current, err := GetNamespace(ctx, namespace)
+		if err != nil && !apierrors.IsNotFound(err) {
+			return fmt.Errorf("checking namespace before deleting claims: %w", err)
 		}
-		if err := retryStorageDelete(ctx, func() error { return claims.Delete(ctx, name, options) }); err != nil {
-			return fmt.Errorf("deleting PVC %s: %w", name, err)
+		if current != nil && current.UID != owner.UID {
+			return fmt.Errorf("namespace %s was replaced during cleanup", namespace)
+		}
+		for name := range wanted {
+			pvc, ok := existing[name]
+			if current == nil || !ok {
+				continue
+			}
+			options := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &pvc.UID, ResourceVersion: &pvc.ResourceVersion}}
+			if err := retryStorageDelete(ctx, func() error { return claims.Delete(ctx, name, options) }); err != nil {
+				return fmt.Errorf("deleting PVC %s: %w", name, err)
+			}
 		}
 	}
-	if err := retryStorageDelete(ctx, func() error { return DeleteNamespace(ctx, namespace) }); err != nil {
+	if err := retryStorageDelete(ctx, func() error { return deleteNamespace(ctx, owner) }); err != nil {
 		return fmt.Errorf("deleting namespace %s: %w", namespace, err)
 	}
 	err = wait.PollUntilContextCancel(ctx, time.Second, true, func(ctx context.Context) (bool, error) {

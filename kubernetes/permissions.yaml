@@ -5,14 +5,213 @@ metadata:
   namespace: nimbus
 ---
 apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: nimbus-project-workloads
+rules:
+  - apiGroups: [""]
+    resources: [services, configmaps, persistentvolumeclaims]
+    verbs: [get, list, create, update, delete]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, create, update]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, create, update, delete]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [httproutes, grpcroutes, referencegrants]
+    verbs: [get, create, update, delete]
+  - apiGroups: [gateway.envoyproxy.io]
+    resources: [backendtrafficpolicies, envoyextensionpolicies, securitypolicies]
+    verbs: [get, create, update, delete]
+  - apiGroups: [cert-manager.io]
+    resources: [certificates]
+    verbs: [get, create, update]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [get, delete]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: nimbus-workload-namespaces
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, DELETE]
+        resources: [namespaces]
+  matchConditions:
+    - name: nimbus-service-account
+      expression: request.userInfo.username == 'system:serviceaccount:nimbus:nimbus-sa'
+  variables:
+    - name: workload
+      expression: "request.operation == 'DELETE' ? oldObject : object"
+  validations:
+    - expression: >-
+        variables.workload.metadata.name != 'nimbus' &&
+        variables.workload.metadata.name != 'default' &&
+        !variables.workload.metadata.name.startsWith('kube-') &&
+        variables.workload.?metadata.labels['nimbus.prayujt.com/managed'].orValue('') == 'true' &&
+        variables.workload.?metadata.labels['nimbus.dev/project-id'].orValue('') != '' &&
+        variables.workload.?metadata.annotations['nimbus.dev/branch'].orValue('') != ''
+      message: Nimbus can create and delete only namespaces marked with Nimbus project and branch ownership.
+    - expression: >-
+        request.operation != 'CREATE' ||
+        object.?metadata.labels['pod-security.kubernetes.io/enforce'].orValue('') == 'baseline'
+      message: Nimbus workload namespaces must enforce the baseline Pod Security Standard.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: nimbus-workload-namespaces
+spec:
+  policyName: nimbus-workload-namespaces
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: nimbus-workload-rolebindings
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [rbac.authorization.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [rolebindings]
+  matchConditions:
+    - name: nimbus-service-account
+      expression: request.userInfo.username == 'system:serviceaccount:nimbus:nimbus-sa'
+  validations:
+    - expression: >-
+        namespaceObject.?metadata.labels['nimbus.prayujt.com/managed'].orValue('') == 'true' &&
+        namespaceObject.?metadata.labels['nimbus.dev/project-id'].orValue('') != '' &&
+        namespaceObject.?metadata.annotations['nimbus.dev/branch'].orValue('') != '' &&
+        object.metadata.name == 'nimbus-project-workloads' &&
+        object.roleRef.kind == 'ClusterRole' &&
+        object.roleRef.apiGroup == 'rbac.authorization.k8s.io' &&
+        object.roleRef.name == 'nimbus-project-workloads' &&
+        has(object.subjects) && size(object.subjects) == 1 &&
+        object.subjects.all(subject, subject.kind == 'ServiceAccount' && subject.name == 'nimbus-sa' && subject.namespace == 'nimbus')
+      message: Nimbus can bind its workload role to itself only in a Nimbus-owned namespace.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: nimbus-workload-rolebindings
+spec:
+  policyName: nimbus-workload-rolebindings
+  validationActions: [Deny]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: nimbus-platform
+rules:
+  # Admission policies above constrain namespace mutation and workload bindings.
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get, list, create, delete]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [rolebindings]
+    verbs: [create]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [rolebindings]
+    resourceNames: [nimbus-project-workloads]
+    verbs: [get]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [clusterroles]
+    resourceNames: [nimbus-project-workloads]
+    verbs: [bind]
+  - apiGroups: [authorization.k8s.io]
+    resources: [selfsubjectaccessreviews]
+    verbs: [create]
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [persistentvolumes, persistentvolumeclaims]
+    verbs: [list]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [list]
+  # Ordinary routes also check for stale Authentik grants.
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [referencegrants]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: admin-binding
+  name: nimbus-platform
 subjects:
   - kind: ServiceAccount
     name: nimbus-sa
     namespace: nimbus
 roleRef:
-  kind: ClusterRole
-  name: cluster-admin
   apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: nimbus-platform
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: nimbus-registry-pull
+  namespace: nimbus
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [registry-credentials]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: nimbus-registry-pull
+  namespace: nimbus
+subjects:
+  - kind: ServiceAccount
+    name: nimbus-sa
+    namespace: nimbus
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: nimbus-registry-pull
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: nimbus-gateway
+  namespace: envoy-gateway-system
+rules:
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [gateways]
+    resourceNames: [edge]
+    verbs: [get, update]
+  - apiGroups: [gateway.envoyproxy.io]
+    resources: [clienttrafficpolicies]
+    verbs: [get, create, update, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: nimbus-gateway
+  namespace: envoy-gateway-system
+subjects:
+  - kind: ServiceAccount
+    name: nimbus-sa
+    namespace: nimbus
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: nimbus-gateway

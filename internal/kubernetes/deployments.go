@@ -60,6 +60,10 @@ func GenerateDeploymentSpec(
 		},
 	}
 
+	if env.Config != nil && env.Config.RegistryPullSecret != "" {
+		spec.Template.Spec.ImagePullSecrets = []corev1.LocalObjectReference{{Name: env.Config.RegistryPullSecret}}
+	}
+
 	if service.Command != nil {
 		spec.Template.Spec.Containers[0].Command = service.Command
 	}

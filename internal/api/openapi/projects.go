@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 
 	apierror "nimbus/internal/api/error"
 	"nimbus/internal/api/requestid"
@@ -159,9 +161,21 @@ func (Server) DeleteProjectsName(
 		return DeleteProjectsName500JSONResponse(internalError(rid)), nil
 	}
 
+	ownedBranches, err := kubernetes.WorkloadBranches(ctx, project)
+	if err != nil {
+		slog.ErrorContext(ctx, "failed to list project namespaces", "project", project.Name, "error", err)
+		return DeleteProjectsName500JSONResponse(internalError(rid)), nil
+	}
+	for _, branch := range ownedBranches {
+		if branch == utils.DefaultBranch && slices.ContainsFunc(branches, utils.IsMainBranch) {
+			continue
+		}
+		if !slices.Contains(branches, branch) {
+			branches = append(branches, branch)
+		}
+	}
 	for _, branch := range branches {
-		namespace := utils.GetSanitizedNamespace(project.Name, branch)
-		if err := deleteBranchResources(ctx, namespace, project.ID, branch, env.Database); err != nil {
+		if err := deleteBranchResources(ctx, project, branch, env.Database); err != nil {
 			slog.ErrorContext(ctx, "failed to delete branch resources", "branch", branch, "error", err)
 			return DeleteProjectsName500JSONResponse(internalError(rid)), nil
 		}
@@ -311,36 +325,29 @@ func (Server) GetProjectsNameSecrets(
 	}
 
 	// Get secrets
+	ns, err := kubernetes.GetWorkloadNamespace(ctx, project, utils.DefaultBranch)
+	if err != nil {
+		slog.ErrorContext(ctx, "failed to validate project secrets namespace", "error", err)
+		return GetProjectsNameSecrets500JSONResponse(internalError(rid)), nil
+	}
+	vals := map[string]string{}
+	if ns != nil {
+		vals, err = kubernetes.GetSecretValues(ctx, ns.Name)
+		if err != nil {
+			slog.ErrorContext(ctx, "failed to get project secrets", "error", err)
+			return GetProjectsNameSecrets500JSONResponse(internalError(rid)), nil
+		}
+	}
 	var res []byte
-	slog.DebugContext(ctx, "getting secrets")
 	if request.Params.Values != nil && *request.Params.Values {
-		vals, err := kubernetes.GetSecretValues(ctx, project.Name)
-		if err != nil {
-			slog.ErrorContext(ctx, "failed to get secret values", "error", err)
-			return GetProjectsNameSecrets500JSONResponse(internalError(rid)), nil
-		}
-		if vals == nil {
-			vals = make(map[string]string)
-		}
 		res, err = json.Marshal(SecretsValuesResponse{Secrets: &vals})
-		if err != nil {
-			slog.ErrorContext(ctx, "failed to marshal secret values", "error", err)
-			return GetProjectsNameSecrets500JSONResponse(internalError(rid)), nil
-		}
 	} else {
-		names, err := kubernetes.ListSecretNames(ctx, project.Name)
-		if err != nil {
-			slog.ErrorContext(ctx, "failed to get secret names", "error", err)
-			return GetProjectsNameSecrets500JSONResponse(internalError(rid)), nil
-		}
-		if names == nil {
-			names = make([]string, 0)
-		}
+		names := append([]string{}, slices.Sorted(maps.Keys(vals))...)
 		res, err = json.Marshal(SecretsNamesResponse{Secrets: &names})
-		if err != nil {
-			slog.ErrorContext(ctx, "failed to marshal secret names", "error", err)
-			return GetProjectsNameSecrets500JSONResponse(internalError(rid)), nil
-		}
+	}
+	if err != nil {
+		slog.ErrorContext(ctx, "failed to marshal project secrets", "error", err)
+		return GetProjectsNameSecrets500JSONResponse(internalError(rid)), nil
 	}
 
 	return GetProjectsNameSecrets200JSONResponse{union: res}, nil
@@ -416,10 +423,14 @@ func (Server) PutProjectsNameSecrets(
 		secrets = make(map[string]string)
 	}
 	for _, branch := range branches {
-		namespace := utils.GetSanitizedNamespace(project.Name, branch)
-		slog.DebugContext(ctx, "Updating secrets for namespace", "namespace", namespace)
+		ns, err := kubernetes.EnsureWorkloadNamespace(ctx, project, branch, env.Config)
+		if err != nil {
+			slog.ErrorContext(ctx, "failed to provision project secrets namespace", "branch", branch, "error", err)
+			return PutProjectsNameSecrets500JSONResponse(internalError(rid)), nil
+		}
+		slog.DebugContext(ctx, "Updating secrets for namespace", "namespace", ns.Name)
 		err = kubernetes.UpdateSecret(
-			ctx, namespace, fmt.Sprintf("%s-env", project.Name), secrets,
+			ctx, ns.Name, fmt.Sprintf("%s-env", project.Name), secrets,
 		)
 		if err != nil {
 			slog.ErrorContext(ctx, "failed to update secrets", "error", err)

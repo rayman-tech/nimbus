@@ -74,33 +74,43 @@ func deleteServiceKubernetesResources(ctx context.Context, namespace string, svc
 
 // deleteBranchResources deletes all services, unused volumes, and the
 // namespace for a project branch.
-func deleteBranchResources(
-	ctx context.Context, namespace string, projectID uuid.UUID, branch string,
-	db database.Querier,
-) error {
+func deleteBranchResources(ctx context.Context, project database.Project, branch string, db database.Querier) error {
 	services, err := db.GetServicesByProject(ctx, database.GetServicesByProjectParams{
-		ProjectID:     projectID,
+		ProjectID:     project.ID,
 		ProjectBranch: branch,
 	})
 	if err != nil {
 		return fmt.Errorf("getting services: %w", err)
 	}
 
-	for _, svc := range services {
-		if err := deleteServiceKubernetesResources(ctx, namespace, svc); err != nil {
-			return err
-		}
-	}
-
 	ids, err := db.GetUnusedVolumeIdentifiers(ctx, database.GetUnusedVolumeIdentifiersParams{
-		ProjectID:      projectID,
+		ProjectID:      project.ID,
 		ProjectBranch:  branch,
 		ExcludeVolumes: []string{},
 	})
 	if err != nil {
 		return fmt.Errorf("getting unused volumes: %w", err)
 	}
-	return finishBranchCleanup(ctx, namespace, projectID, branch, ids, services, db, kubernetes.DeleteBranchStorage)
+	namespace := utils.GetSanitizedNamespace(project.Name, branch)
+	owner, err := kubernetes.GetWorkloadNamespaceForCleanup(ctx, project, branch)
+	if err != nil {
+		return err
+	}
+	for _, svc := range services {
+		if owner == nil || owner.DeletionTimestamp != nil {
+			// A cleanup retry may find that the local RoleBinding is already gone.
+			err = kubernetes.DeleteSharedRoutes(ctx, namespace, svc.ServiceName, env.FromContext(ctx).Config)
+		} else {
+			err = deleteServiceKubernetesResources(ctx, namespace, svc)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return finishBranchCleanup(ctx, namespace, project.ID, branch, ids, services, db,
+		func(ctx context.Context, ns string, names []string, preview bool, timeout time.Duration) error {
+			return kubernetes.DeleteBranchStorage(ctx, ns, owner, names, preview, timeout)
+		})
 }
 
 // Keep service and volume records until Kubernetes finishes cleanup. Project

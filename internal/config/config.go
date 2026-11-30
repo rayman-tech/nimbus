@@ -17,6 +17,9 @@ type Database struct {
 }
 
 type Config struct {
+	Namespace            string        `env:"NIMBUS_NAMESPACE" envDefault:"nimbus"`
+	ServiceAccount       string        `env:"NIMBUS_SERVICE_ACCOUNT" envDefault:"nimbus-sa"`
+	RegistryPullSecret   string        `env:"NIMBUS_REGISTRY_PULL_SECRET"`
 	PreviewStorageClass  string        `env:"NIMBUS_PREVIEW_STORAGE_CLASS"`
 	CleanupTimeout       time.Duration `env:"NIMBUS_CLEANUP_TIMEOUT" envDefault:"3m"`
 	ImageRefreshInterval time.Duration `env:"NIMBUS_IMAGE_REFRESH_INTERVAL" envDefault:"5s"`
