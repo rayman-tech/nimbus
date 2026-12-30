@@ -20,6 +20,9 @@ type Config struct {
 // Auth selects the cluster's authentication provider for a public HTTP service.
 type Auth struct {
 	Provider string `yaml:"provider"`
+	// Omitted switches preserve protection for existing provider-only configs.
+	Production *bool `yaml:"production,omitempty"`
+	Previews   *bool `yaml:"previews,omitempty"`
 }
 
 // Reject misspelled fields and server overrides instead of silently ignoring them.

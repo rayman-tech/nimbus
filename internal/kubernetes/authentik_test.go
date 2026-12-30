@@ -93,6 +93,9 @@ func TestStructuredAuthValidation(t *testing.T) {
 	for _, input := range []string{
 		"auth: {}",
 		"auth: {provider: unknown}",
+		"auth: {provider: unknown, production: false, previews: false}",
+		"auth: {provider: authentik, preview: false}",
+		"auth: {provider: authentik, previews: invalid}",
 		"auth: {provider: authentik, service: other}",
 		"auth: {provider: authentik, namespace: other}",
 		"auth: {provider: authentik, port: 8080}",
@@ -139,5 +142,53 @@ func TestAuthentikCallbackPrunedWhenDisabled(t *testing.T) {
 	}
 	if _, err = dynamicClient.Resource(httpRoutes).Namespace("app").Get(context.Background(), "web-authentik", metav1.GetOptions{}); err == nil {
 		t.Fatal("obsolete callback retained")
+	}
+}
+
+func TestAuthentikBranchSelection(t *testing.T) {
+	for _, tc := range []struct {
+		name, fields         string
+		production, previews bool
+	}{
+		{"provider only", "", true, true},
+		{"preview only", ", production: false, previews: true", false, true},
+		{"production only", ", production: true, previews: false", true, false},
+		{"disabled", ", production: false, previews: false", false, false},
+		{"production default", ", previews: false", true, false},
+		{"preview default", ", production: false", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := publicService()
+			if err := yaml.Unmarshal([]byte("auth: {provider: authentik"+tc.fields+"}"), s); err != nil {
+				t.Fatal(err)
+			}
+			for _, branch := range []string{"main", "feature/new", "master", "main-fix"} {
+				want := tc.previews
+				if branch == "main" || branch == "master" {
+					want = tc.production
+				}
+				p, err := GenerateRoutePlan("app", s, nil, branch, routeConfig())
+				if err != nil {
+					t.Fatal(err)
+				}
+				var policy, callback, grant bool
+				for _, r := range p.Resources {
+					switch r.GVR {
+					case securityPolicies:
+						_, policy, err = unstructured.NestedMap(r.Object.Object, "spec", "extAuth")
+						if err != nil {
+							t.Fatal(err)
+						}
+					case httpRoutes:
+						callback = callback || r.Object.GetName() == "web-authentik"
+					case referenceGrants:
+						grant = grant || r.Object.GetNamespace() == authentikNamespace
+					}
+				}
+				if policy != want || callback != want || grant != want {
+					t.Fatalf("%s: want auth %v, got policy=%v callback=%v grant=%v", branch, want, policy, callback, grant)
+				}
+			}
+		})
 	}
 }
