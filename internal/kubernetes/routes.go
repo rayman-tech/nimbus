@@ -177,7 +177,17 @@ func GenerateRoutePlan(namespace string, s *models.Service, existingHost *string
 
 	p.add(httpRoutes, "HTTPRoute", namespace, routeName(s.Name, "https-redirect"), object{"parentRefs": []interface{}{object{"name": c.GatewayName, "namespace": c.GatewayNamespace, "sectionName": c.GatewayHTTPListener}}, "hostnames": []interface{}{host}, "rules": []interface{}{object{"filters": []interface{}{object{"type": "RequestRedirect", "requestRedirect": object{"scheme": "https", "port": int64(443), "statusCode": int64(308)}}}}}})
 	target := []interface{}{object{"group": "gateway.networking.k8s.io", "kind": kind, "name": name}}
-	if o.AuthURL != "" || o.Authentik || o.CORS != nil {
+	// Resolve after validation so an opt-out cannot mask invalid auth settings.
+	// Keep stripping identity headers even on the unprotected branch.
+	protect := o.Authentik
+	if protect {
+		enabled := s.Auth.Previews
+		if utils.IsMainBranch(branch) {
+			enabled = s.Auth.Production
+		}
+		protect = enabled == nil || *enabled
+	}
+	if o.AuthURL != "" || protect || o.CORS != nil {
 		spec := object{"targetRefs": target}
 		if o.CORS != nil {
 			spec["cors"] = o.CORS
@@ -190,7 +200,7 @@ func GenerateRoutePlan(namespace string, s *models.Service, existingHost *string
 			spec["extAuth"] = object{"failOpen": false, "headersToExtAuth": []interface{}{"Cookie", "Authorization"}, "http": http}
 		}
 
-		if o.Authentik {
+		if protect {
 			spec["extAuth"] = object{"failOpen": false, "headersToExtAuth": []interface{}{"Cookie"}, "http": object{
 				"backendRefs": []interface{}{object{"name": authentikService, "namespace": authentikNamespace, "port": authentikPort}},
 				"path":        "/outpost.goauthentik.io/auth/envoy", "headersToBackend": strs(o.IdentityHeaders),
@@ -199,7 +209,7 @@ func GenerateRoutePlan(namespace string, s *models.Service, existingHost *string
 		p.add(securityPolicies, "SecurityPolicy", namespace, name, spec)
 	}
 
-	if o.Authentik {
+	if protect {
 		p.add(referenceGrants, "ReferenceGrant", authentikNamespace, authentikGrantName(namespace, s.Name), object{
 			"from": []interface{}{
 				object{"group": "gateway.envoyproxy.io", "kind": "SecurityPolicy", "namespace": namespace},

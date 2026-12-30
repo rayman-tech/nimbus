@@ -521,6 +521,23 @@ auth:
   provider: authentik
 ```
 
+By default, the provider protects both production and previews. To keep
+production public and require login for branch previews, use:
+
+```yaml
+auth:
+  provider: authentik
+  production: false
+  previews: true
+```
+
+Each switch defaults to true when omitted. Nimbus uses `production` for
+`main` and `master` and `previews` for every other branch. Reversing the
+switches protects production only. These settings control gateway login
+on the next deployment of each branch. They leave application login and
+`allowBranchPreviews` unchanged. Anyone who can edit a branch's deployment
+configuration can change its settings.
+
 Nimbus always uses the cluster installation at `authentik-server.authentik:80`.
 There are no per-service server overrides. Omit `auth` to disable this integration.
 Unknown auth fields/providers and the superseded Authentik annotations are rejected.
