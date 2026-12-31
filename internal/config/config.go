@@ -31,6 +31,7 @@ type Config struct {
 	Environment           string        `env:"ENVIRONMENT" envDefault:"development"`
 	Domain                string        `env:"DOMAIN,required"`
 	PreviewDomain         string        `env:"NIMBUS_PREVIEW_DOMAIN"`
+	PreviewTLSSecret      string        `env:"NIMBUS_PREVIEW_TLS_SECRET"`
 	LegacyPreviewProjects []string      `env:"NIMBUS_LEGACY_PREVIEW_PROJECTS"`
 	NimbusStorageClass    string        `env:"NIMBUS_STORAGE_CLASS"`
 	LogLevel              string        `env:"LOG_LEVEL" envDefault:"debug"`

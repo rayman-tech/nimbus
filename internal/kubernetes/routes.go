@@ -51,7 +51,7 @@ type RoutePlan struct {
 	Listener                                                                                object
 	Resources                                                                               []routeResource
 	RouteKind                                                                               schema.GroupVersionResource
-	HasHelper                                                                               bool
+	HasHelper, SharedTLS                                                                    bool
 }
 
 func routingDefaults(c *config.Config) config.Config {
@@ -134,11 +134,20 @@ func GenerateRoutePlan(namespace string, s *models.Service, existingHost *string
 		return nil, fmt.Errorf("invalid public hostname %q: %s", host, strings.Join(errs, ", "))
 	}
 	p := &RoutePlan{Host: host, Namespace: namespace, ServiceName: s.Name, ListenerName: routeName("nimbus", namespace, s.Name), GatewayName: c.GatewayName, GatewayNamespace: c.GatewayNamespace, HTTPListener: c.GatewayHTTPListener, RouteKind: httpRoutes, HasHelper: o.SPA || o.AuthURL != ""}
-	tls := s.Name + "-tls"
+	tls, tlsNS := s.Name+"-tls", namespace
 	name := routeName(s.Name, "route")
-	p.Listener = object{"name": p.ListenerName, "hostname": host, "port": int64(443), "protocol": "HTTPS", "tls": object{"mode": "Terminate", "certificateRefs": []interface{}{object{"group": "", "kind": "Secret", "name": tls, "namespace": namespace}}}, "allowedRoutes": object{"namespaces": object{"from": "Selector", "selector": object{"matchLabels": object{"kubernetes.io/metadata.name": namespace}}}}}
-	p.add(certificates, "Certificate", namespace, tls, object{"secretName": tls, "dnsNames": []interface{}{host}, "issuerRef": object{"name": o.Issuer, "kind": "ClusterIssuer"}})
-	p.add(referenceGrants, "ReferenceGrant", namespace, routeName(s.Name, "edge-tls"), object{"from": []interface{}{object{"group": "gateway.networking.k8s.io", "kind": "Gateway", "namespace": c.GatewayNamespace}}, "to": []interface{}{object{"group": "", "kind": "Secret", "name": tls}}})
+	// Only a single DNS label directly under the configured preview suffix
+	// is covered. The private key stays in the Gateway namespace.
+	domain := previewDomain(c, namespace, branch)
+	label, underDomain := strings.CutSuffix(host, "."+domain)
+	if domain != "" && c.PreviewTLSSecret != "" && underDomain && !strings.Contains(label, ".") {
+		tls, tlsNS = c.PreviewTLSSecret, c.GatewayNamespace
+		p.SharedTLS = true
+	} else {
+		p.add(certificates, "Certificate", namespace, tls, object{"secretName": tls, "dnsNames": []interface{}{host}, "issuerRef": object{"name": o.Issuer, "kind": "ClusterIssuer"}})
+		p.add(referenceGrants, "ReferenceGrant", namespace, routeName(s.Name, "edge-tls"), object{"from": []interface{}{object{"group": "gateway.networking.k8s.io", "kind": "Gateway", "namespace": c.GatewayNamespace}}, "to": []interface{}{object{"group": "", "kind": "Secret", "name": tls}}})
+	}
+	p.Listener = object{"name": p.ListenerName, "hostname": host, "port": int64(443), "protocol": "HTTPS", "tls": object{"mode": "Terminate", "certificateRefs": []interface{}{object{"group": "", "kind": "Secret", "name": tls, "namespace": tlsNS}}}, "allowedRoutes": object{"namespaces": object{"from": "Selector", "selector": object{"matchLabels": object{"kubernetes.io/metadata.name": namespace}}}}}
 	backendName := s.Name
 	backendPort := int64(80)
 	if p.HasHelper {

@@ -521,6 +521,11 @@ reuses the address. On the next deployment, old 16-hex-digit generated
 addresses move under the preview domain. Production and custom hosts stay
 unchanged. Leaving the setting unset retains legacy naming.
 
+To share one wildcard certificate, set `NIMBUS_PREVIEW_TLS_SECRET` to the
+name of a TLS secret in the Gateway namespace covering `*.<preview domain>`.
+Nimbus checks the listener status and skips per-service certificate issuance
+for matching previews. Other hosts retain their own certificates.
+
 For clients with fixed OAuth callback validation, temporarily list exact
 project names in `NIMBUS_LEGACY_PREVIEW_PROJECTS` (comma separated).
 Update their validators and redirect URIs before removing the exemption.
