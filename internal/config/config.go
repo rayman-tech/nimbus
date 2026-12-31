@@ -17,22 +17,24 @@ type Database struct {
 }
 
 type Config struct {
-	Namespace            string        `env:"NIMBUS_NAMESPACE" envDefault:"nimbus"`
-	ServiceAccount       string        `env:"NIMBUS_SERVICE_ACCOUNT" envDefault:"nimbus-sa"`
-	RegistryPullSecret   string        `env:"NIMBUS_REGISTRY_PULL_SECRET"`
-	PreviewStorageClass  string        `env:"NIMBUS_PREVIEW_STORAGE_CLASS"`
-	CleanupTimeout       time.Duration `env:"NIMBUS_CLEANUP_TIMEOUT" envDefault:"3m"`
-	ImageRefreshInterval time.Duration `env:"NIMBUS_IMAGE_REFRESH_INTERVAL" envDefault:"5s"`
-	GatewayName          string        `env:"ENVOY_GATEWAY_NAME" envDefault:"edge"`
-	GatewayNamespace     string        `env:"ENVOY_GATEWAY_NAMESPACE" envDefault:"envoy-gateway-system"`
-	GatewayHTTPListener  string        `env:"ENVOY_HTTP_LISTENER" envDefault:"http"`
-	RouteHelperImage     string        `env:"NIMBUS_ROUTE_HELPER_IMAGE"`
-	RouteReadyTimeout    int           `env:"ENVOY_READY_TIMEOUT_SECONDS" envDefault:"180"`
-	Environment          string        `env:"ENVIRONMENT" envDefault:"development"`
-	Domain               string        `env:"DOMAIN,required"`
-	NimbusStorageClass   string        `env:"NIMBUS_STORAGE_CLASS"`
-	LogLevel             string        `env:"LOG_LEVEL" envDefault:"debug"`
-	Database             Database      `envPrefix:""`
+	Namespace             string        `env:"NIMBUS_NAMESPACE" envDefault:"nimbus"`
+	ServiceAccount        string        `env:"NIMBUS_SERVICE_ACCOUNT" envDefault:"nimbus-sa"`
+	RegistryPullSecret    string        `env:"NIMBUS_REGISTRY_PULL_SECRET"`
+	PreviewStorageClass   string        `env:"NIMBUS_PREVIEW_STORAGE_CLASS"`
+	CleanupTimeout        time.Duration `env:"NIMBUS_CLEANUP_TIMEOUT" envDefault:"3m"`
+	ImageRefreshInterval  time.Duration `env:"NIMBUS_IMAGE_REFRESH_INTERVAL" envDefault:"5s"`
+	GatewayName           string        `env:"ENVOY_GATEWAY_NAME" envDefault:"edge"`
+	GatewayNamespace      string        `env:"ENVOY_GATEWAY_NAMESPACE" envDefault:"envoy-gateway-system"`
+	GatewayHTTPListener   string        `env:"ENVOY_HTTP_LISTENER" envDefault:"http"`
+	RouteHelperImage      string        `env:"NIMBUS_ROUTE_HELPER_IMAGE"`
+	RouteReadyTimeout     int           `env:"ENVOY_READY_TIMEOUT_SECONDS" envDefault:"180"`
+	Environment           string        `env:"ENVIRONMENT" envDefault:"development"`
+	Domain                string        `env:"DOMAIN,required"`
+	PreviewDomain         string        `env:"NIMBUS_PREVIEW_DOMAIN"`
+	LegacyPreviewProjects []string      `env:"NIMBUS_LEGACY_PREVIEW_PROJECTS"`
+	NimbusStorageClass    string        `env:"NIMBUS_STORAGE_CLASS"`
+	LogLevel              string        `env:"LOG_LEVEL" envDefault:"debug"`
+	Database              Database      `envPrefix:""`
 }
 
 func Load() (*Config, error) {

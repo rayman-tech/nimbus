@@ -116,6 +116,11 @@ func GenerateRoutePlan(namespace string, s *models.Service, existingHost *string
 	host := ""
 	if s.Ingress != "" && utils.IsMainBranch(branch) {
 		host = s.Ingress
+	} else if domain := previewDomain(c, namespace, branch); domain != "" {
+		host, err = previewHostname(namespace, s.Name, domain, c.Domain, existingHost)
+		if err != nil {
+			return nil, err
+		}
 	} else if existingHost != nil && *existingHost != "" {
 		host = *existingHost
 	} else {
