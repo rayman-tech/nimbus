@@ -282,3 +282,40 @@ func TestRouteAnnotationUpdates(t *testing.T) {
 		t.Fatal(got.GetAnnotations())
 	}
 }
+
+func TestPreviewDomain(t *testing.T) {
+	cfg := routeConfig()
+	cfg.PreviewDomain = "preview.example.com"
+	cfg.LegacyPreviewProjects = []string{"legacy"}
+	old := "0123456789abcdef.example.com"
+	route := func(ns, branch string, existing *string) string {
+		t.Helper()
+		p, err := GenerateRoutePlan(ns, publicService(), existing, branch, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.Host
+	}
+	ns := "store-feat-cart"
+	got := route(ns, "feat/cart", &old)
+	if got != "store-feat-cart-0123456789ab.preview.example.com" || route(ns, "feat/cart", &got) != got {
+		t.Fatal(got)
+	}
+	custom := "custom.example.com"
+	if route(ns, "feat/cart", &custom) != custom {
+		t.Fatal("custom host replaced")
+	}
+	for _, b := range []string{"main", "master"} {
+		if route("store", b, &old) != old {
+			t.Fatal("production changed")
+		}
+	}
+	if route("legacy-feat-cart", "feat/cart", &old) != old {
+		t.Fatal("legacy project migrated")
+	}
+	fresh := route(strings.Repeat("z", 63), "long", nil)
+	label, domain, _ := strings.Cut(fresh, ".")
+	if len(label) > 63 || domain != cfg.PreviewDomain || fresh == route(strings.Repeat("z", 63), "long", nil) {
+		t.Fatal(fresh)
+	}
+}

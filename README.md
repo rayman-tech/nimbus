@@ -511,6 +511,24 @@ Running `nimbus server` will start the server locally.
 
 We welcome contributions! Feel free to submit issues and pull requests to improve Nimbus.
 
+## Preview hostnames
+
+Set `NIMBUS_PREVIEW_DOMAIN` on the server to a dedicated DNS suffix such as
+`preview.example.com`. Point wildcard DNS at the gateway. Each public branch
+service gets a readable single-label hostname with a random suffix, such as
+`shop-feature-cart-9a46f12ed631.preview.example.com`. A repeat deployment
+reuses the address. On the next deployment, old 16-hex-digit generated
+addresses move under the preview domain. Production and custom hosts stay
+unchanged. Leaving the setting unset retains legacy naming.
+
+For clients with fixed OAuth callback validation, temporarily list exact
+project names in `NIMBUS_LEGACY_PREVIEW_PROJECTS` (comma separated).
+Update their validators and redirect URIs before removing the exemption.
+
+DNS does not enable SSO. Configure a domain-level Authentik forward-auth
+provider on this suffix and route its authentication URL to the outpost.
+Only use this shared cookie domain for trusted projects.
+
 ## Native Authentik forward auth
 
 For public HTTP applications, add this structured field to the service in
