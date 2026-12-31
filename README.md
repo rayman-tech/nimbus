@@ -515,8 +515,8 @@ We welcome contributions! Feel free to submit issues and pull requests to improv
 
 Set `NIMBUS_PREVIEW_DOMAIN` on the server to a dedicated DNS suffix such as
 `preview.example.com`. Point wildcard DNS at the gateway. Each public branch
-service gets a readable single-label hostname with a random suffix, such as
-`shop-feature-cart-9a46f12ed631.preview.example.com`. A repeat deployment
+service gets a random 16-digit hexadecimal ID, such as
+`9a46f12ed631af20.preview.example.com`. A repeat deployment
 reuses the address. On the next deployment, old 16-hex-digit generated
 addresses move under the preview domain. Production and custom hosts stay
 unchanged. Leaving the setting unset retains legacy naming.

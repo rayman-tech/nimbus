@@ -2,6 +2,7 @@ package kubernetes
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"strings"
@@ -298,7 +299,7 @@ func TestPreviewDomain(t *testing.T) {
 	}
 	ns := "store-feat-cart"
 	got := route(ns, "feat/cart", &old)
-	if got != "store-feat-cart-0123456789ab.preview.example.com" || route(ns, "feat/cart", &got) != got {
+	if got != "0123456789abcdef.preview.example.com" || route(ns, "feat/cart", &got) != got {
 		t.Fatal(got)
 	}
 	custom := "custom.example.com"
@@ -315,7 +316,10 @@ func TestPreviewDomain(t *testing.T) {
 	}
 	fresh := route(strings.Repeat("z", 63), "long", nil)
 	label, domain, _ := strings.Cut(fresh, ".")
-	if len(label) > 63 || domain != cfg.PreviewDomain || fresh == route(strings.Repeat("z", 63), "long", nil) {
+	if _, err := hex.DecodeString(label); err != nil || len(label) != 16 || domain != cfg.PreviewDomain {
+		t.Fatal(fresh)
+	}
+	if route(ns, "feat/cart", &fresh) != fresh || fresh == route(strings.Repeat("z", 63), "long", nil) {
 		t.Fatal(fresh)
 	}
 }
