@@ -33,7 +33,7 @@ func previewDomain(cfg config.Config, namespace, branch string) string {
 	return cfg.PreviewDomain
 }
 
-func previewHostname(namespace, service, domain, legacyDomain string, existing *string) (string, error) {
+func previewHostname(domain, legacyDomain string, existing *string) (string, error) {
 	// Reuse the random component when moving a legacy hostname. A retry after
 	// partial reconciliation must produce the same certificate and callback URL.
 	var suffix string
@@ -53,14 +53,5 @@ func previewHostname(namespace, service, domain, legacyDomain string, existing *
 			return "", err
 		}
 	}
-	prefix := namespace
-	if service != "web" && service != "server" {
-		prefix += "-" + service
-	}
-	// Namespace names are already DNS labels. Keep the result to one DNS label.
-	const limit = 63 - 1 - 12
-	if len(prefix) > limit {
-		prefix = strings.TrimRight(prefix[:limit], "-")
-	}
-	return prefix + "-" + suffix[:12] + "." + domain, nil
+	return suffix + "." + domain, nil
 }
