@@ -198,9 +198,32 @@ func readyCondition(conditions []interface{}, kind string, generation int64) boo
 	}
 	return false
 }
+func listenerReady(gateway *unstructured.Unstructured, name string) bool {
+	listeners, _, _ := unstructured.NestedSlice(gateway.Object, "status", "listeners")
+	for _, l := range listeners {
+		listener, ok := l.(map[string]interface{})
+		if !ok || listener["name"] != name {
+			continue
+		}
+		conditions, _, _ := unstructured.NestedSlice(listener, "conditions")
+		return readyCondition(conditions, "Programmed", gateway.GetGeneration()) && readyCondition(conditions, "ResolvedRefs", gateway.GetGeneration())
+	}
+	return false
+}
+
 func waitRouteResources(ctx context.Context, p *RoutePlan) error {
 	pending := "waiting for route resources"
 	err := wait.PollUntilContextCancel(ctx, 500*time.Millisecond, true, func(ctx context.Context) (bool, error) {
+		if p.SharedTLS {
+			gateway, err := dynamicClient.Resource(gateways).Namespace(p.GatewayNamespace).Get(ctx, p.GatewayName, metav1.GetOptions{})
+			if err != nil {
+				return false, err
+			}
+			pending = "waiting for preview TLS listener " + p.ListenerName
+			if !listenerReady(gateway, p.ListenerName) {
+				return false, nil
+			}
+		}
 		for _, r := range p.Resources {
 			if r.GVR != p.RouteKind && r.GVR != httpRoutes && r.GVR != certificates && r.GVR != securityPolicies && r.GVR != backendPolicies && r.GVR != extensionPolicies && r.GVR != clientPolicies && r.GVR != deployments {
 				continue

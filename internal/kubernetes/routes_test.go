@@ -319,3 +319,50 @@ func TestPreviewDomain(t *testing.T) {
 		t.Fatal(fresh)
 	}
 }
+
+func TestSharedPreviewTLS(t *testing.T) {
+	cfg := routeConfig()
+	cfg.PreviewDomain = "preview.example.com"
+	cfg.PreviewTLSSecret = "preview-tls"
+	for _, tc := range []struct {
+		branch, host string
+		shared       bool
+	}{
+		{"feat", "sample.preview.example.com", true},
+		{"feat", "nested.sample.preview.example.com", false},
+		{"feat", "custom.example.com", false},
+		{"main", "sample.example.com", false},
+	} {
+		s := publicService()
+		s.Auth = &models.Auth{Provider: "authentik"}
+		p, err := GenerateRoutePlan("sample", s, &tc.host, tc.branch, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		refs, _, _ := unstructured.NestedSlice(p.Listener, "tls", "certificateRefs")
+		ref := refs[0].(object)
+		if p.SharedTLS != tc.shared || (ref["name"] == "preview-tls" && ref["namespace"] == p.GatewayNamespace) != tc.shared {
+			t.Fatal(tc, ref)
+		}
+		var cert, grant, auth bool
+		for _, r := range p.Resources {
+			cert = cert || r.GVR == certificates
+			grant = grant || r.GVR == referenceGrants && r.Object.GetNamespace() == p.Namespace
+			auth = auth || r.GVR == referenceGrants && r.Object.GetNamespace() == authentikNamespace
+		}
+		if cert == tc.shared || grant == tc.shared || !auth {
+			t.Fatal(tc, cert, grant, auth)
+		}
+	}
+}
+func TestSharedListenerRequiresCurrentTLSStatus(t *testing.T) {
+	g := &unstructured.Unstructured{Object: object{"status": object{"listeners": []interface{}{object{"name": "preview", "conditions": []interface{}{object{"type": "Programmed", "status": "True", "observedGeneration": int64(1)}, object{"type": "ResolvedRefs", "status": "True", "observedGeneration": int64(1)}}}}}}}
+	g.SetGeneration(1)
+	if !listenerReady(g, "preview") || listenerReady(g, "other") {
+		t.Fatal("wrong listener")
+	}
+	g.SetGeneration(2)
+	if listenerReady(g, "preview") {
+		t.Fatal("accepted stale TLS status")
+	}
+}
